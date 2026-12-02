@@ -8,6 +8,7 @@ Contents
 
    public
    secret
+   envelope
    signing
    hashing
    password_hashing

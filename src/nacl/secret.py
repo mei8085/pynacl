@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 import nacl.bindings
-from nacl import encoding
+from nacl import encoding, envelope
 from nacl import exceptions as exc
 from nacl.utils import EncryptedMessage, StringFixer, random
 
@@ -153,6 +153,68 @@ class SecretBox(encoding.Encodable, StringFixer):
         )
 
         return plaintext
+
+    def encrypt_envelope(
+        self,
+        plaintext: bytes,
+        nonce: bytes | None = None,
+        encoder: encoding.Encoder = encoding.RawEncoder,
+    ) -> bytes:
+        """
+        Encrypts the plaintext message like :meth:`encrypt`, but wraps
+        the result in a versioned, scheme-identified envelope (see
+        :mod:`nacl.envelope`) so that receivers can dispatch messages
+        from different cryptosystems over a single entry point.
+
+        :param plaintext: [:class:`bytes`] The plaintext message to encrypt
+        :param nonce: [:class:`bytes`] The nonce to use in the encryption
+        :param encoder: The encoder to use to encode the envelope
+        :rtype: [:class:`bytes`]
+        """
+        if nonce is None:
+            nonce = random(self.NONCE_SIZE)
+
+        if len(nonce) != self.NONCE_SIZE:
+            raise exc.ValueError(
+                f"The nonce must be exactly {self.NONCE_SIZE} bytes long",
+            )
+
+        def _encrypt(payload: bytes) -> bytes:
+            return nonce + nacl.bindings.crypto_secretbox_easy(
+                payload, nonce, self._key
+            )
+
+        return encoder.encode(
+            envelope.seal(envelope.Scheme.SECRET_BOX, plaintext, _encrypt)
+        )
+
+    def decrypt_envelope(
+        self,
+        message: bytes,
+        encoder: encoding.Encoder = encoding.RawEncoder,
+        allow_legacy: bool = False,
+    ) -> envelope.DecryptedMessage:
+        """
+        Decrypts a message received via the shared envelope entry point
+        and returns the plaintext together with its authenticated scheme
+        attribution (see :mod:`nacl.envelope`).
+
+        Legacy messages produced by :meth:`encrypt` are only accepted
+        when ``allow_legacy`` is true.
+
+        :param message: [:class:`bytes`] The received message to decrypt
+        :param encoder: The encoder used to decode the message.
+        :param allow_legacy: Whether to accept legacy unwrapped messages
+        :rtype: [:class:`nacl.envelope.DecryptedMessage`]
+        """
+        message = encoder.decode(message)
+
+        return envelope.unseal(
+            message,
+            self.decrypt,
+            expected_scheme=envelope.Scheme.SECRET_BOX,
+            allow_legacy=allow_legacy,
+        )
 
 
 class Aead(encoding.Encodable, StringFixer):
