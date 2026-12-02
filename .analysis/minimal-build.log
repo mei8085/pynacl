@@ -1,0 +1,13 @@
+running build_ext
+generating cffi module 'build/temp.linux-x86_64-cpython-312/_sodium.c'
+creating build
+creating build/temp.linux-x86_64-cpython-312
+building '_sodium' extension
+creating build/temp.linux-x86_64-cpython-312/build
+creating build/temp.linux-x86_64-cpython-312/build/temp.linux-x86_64-cpython-312
+x86_64-linux-gnu-gcc -fno-strict-overflow -Wsign-compare -DNDEBUG -g -O2 -Wall -fPIC -I/usr/include/python3.12 -Ibuild/temp.linux-x86_64-cpython-312/include -c build/temp.linux-x86_64-cpython-312/_sodium.c -o build/temp.linux-x86_64-cpython-312/build/temp.linux-x86_64-cpython-312/_sodium.o
+build/temp.linux-x86_64-cpython-312/_sodium.c:581:10: fatal error: sodium.h: No such file or directory
+  581 | #include <sodium.h>
+      |          ^~~~~~~~~~
+compilation terminated.
+error: command '/usr/bin/x86_64-linux-gnu-gcc' failed with exit code 1
