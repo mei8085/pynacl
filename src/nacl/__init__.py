@@ -23,3 +23,22 @@ __uri__ = "https://github.com/pyca/pynacl/"
 
 # Must be kept in sync with `pyproject.toml`
 __version__ = "1.6.2"
+
+
+_CACHE_NAMES = (
+    "BoxNegotiationCache",
+    "NegotiationCache",
+    "BoxCache",
+    "BoxKeyCache",
+    "SharedKeyCache",
+)
+
+
+def __getattr__(name: str) -> object:
+    # Allow ``import nacl; nacl.BoxCache`` style access without importing
+    # the public-key module (and its cffi bindings) eagerly.
+    if name in _CACHE_NAMES:
+        from nacl.public import BoxNegotiationCache
+
+        return BoxNegotiationCache
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

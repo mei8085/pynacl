@@ -158,4 +158,7 @@ show_contexts = true
 [tool.pytest.ini_options]
 addopts = "-r s --capture=no"
 console_output_style = "progress-even-when-capture-no"
+# Ensure the src-layout package is imported from this checkout even when
+# pytest is run with an interpreter that has a different nacl install.
+pythonpath = ["src"]
 

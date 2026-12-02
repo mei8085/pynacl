@@ -1,6 +1,20 @@
 Changelog
 =========
 
+Unreleased
+----------
+* Added :class:`nacl.public.BoxNegotiationCache` (also exported as
+  ``nacl.public.BoxCache`` / ``NegotiationCache`` and via
+  :mod:`nacl.cache` and :mod:`nacl.box_cache`): a caller-owned, bounded,
+  thread-safe least-recently-used cache for completed
+  :func:`nacl.bindings.crypto_box_beforenm` negotiations. Entries are
+  owned by the ordered pair of the local :class:`~nacl.public.PrivateKey`
+  identity and the peer :class:`~nacl.public.PublicKey` identity; capacity
+  eviction is deterministic, per-local-identity revocation is synchronous,
+  failed negotiations do not affect other entries, and eviction or
+  revocation never invalidates :class:`~nacl.public.Box` objects already
+  delivered to callers.
+
 1.6.2 (2026-01-01)
 ------------------
 * Updated ``libsodium`` to 1.0.20-stable (2025-12-31 build) to resolve

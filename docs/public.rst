@@ -107,6 +107,70 @@ Finally, the message is decrypted (regardless of how the nonce was generated):
     Kill all humans
 
 
+nacl.public.BoxNegotiationCache
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Every :class:`~nacl.public.Box` construction performs a Curve25519
+negotiation (:func:`nacl.bindings.crypto_box_beforenm`) to derive the
+32-byte shared key.  A communication program that repeatedly boxes
+messages with the same peers using the same local key pair can reuse
+those completed negotiations through a
+:class:`~nacl.public.BoxNegotiationCache` instance that the caller creates
+and owns.  The cache is not global: each instance keeps its own entry
+table, lock and counters, so separate cache instances never share cached
+secret material.
+
+An entry is owned by the ordered pair of the **local identity** (the
+:class:`~nacl.public.PrivateKey` in use) and the **peer cryptographic
+identity** (the correspondent's :class:`~nacl.public.PublicKey`).  On a
+cache hit the negotiated shared key is reused and the returned
+:class:`~nacl.public.Box` behaves exactly like one built directly from the
+two keys.  The cache is bounded with a least-recently-used eviction
+policy: ``maxsize`` entries are retained at most, and inserting a new
+entry evicts the least-recently-used one; a hit marks the entry as
+recently used.
+
+A local identity's entries can be revoked at any time with
+:meth:`~nacl.public.BoxNegotiationCache.revoke`; revocation is synchronous
+and thread-safe, so requests issued after it returns negotiate afresh.
+Eviction and revocation only drop the cache's reference to the shared
+key — :class:`~nacl.public.Box` objects already handed out keep working,
+because each box holds its own key material.  A failed negotiation never
+creates an entry and leaves all other entries intact.
+
+.. testcode::
+
+    from nacl.public import PrivateKey, Box, BoxNegotiationCache
+
+    alice = PrivateKey.generate()
+    bob = PrivateKey.generate()
+    carol = PrivateKey.generate()
+
+    # The caller owns the cache and chooses its bounded capacity.
+    cache = BoxNegotiationCache(maxsize=128)
+
+    # First call negotiates; repeated calls for the same pair reuse it.
+    bob_box = cache.box(alice, bob.public_key)
+    assert cache.misses == 1
+    assert cache.box(alice, bob.public_key).shared_key() == (
+        bob_box.shared_key()
+    )
+    assert cache.hits == 1
+
+    # Entries for other peers (or other local identities) are distinct.
+    cache.box(alice, carol.public_key)
+    assert len(cache) == 2
+
+    # Actively revoke everything cached for Alice's local identity.
+    assert cache.revoke(alice) == 2
+    assert len(cache) == 0
+
+    # Boxes already delivered remain fully usable.
+    message = b"the cache is only a shortcut"
+    encrypted = bob_box.encrypt(message)
+    assert Box(bob, alice.public_key).decrypt(encrypted) == message
+
+
 nacl.public.SealedBox
 ~~~~~~~~~~~~~~~~~~~~~
 
@@ -259,6 +323,101 @@ Reference
             your cipher is 32 bytes.
 
         :return bytes: The shared secret.
+
+.. class:: BoxNegotiationCache(maxsize=128, capacity=None, max_entries=None, max_size=None, size=None)
+
+    A bounded, caller-owned cache of completed :class:`Box` negotiations.
+    Entries are keyed by the ordered pair of the local
+    :class:`PrivateKey` identity and the peer :class:`PublicKey`
+    identity; hits reuse the derived shared key.  The cache uses
+    least-recently-used eviction at ``maxsize`` entries and is safe for
+    concurrent use from multiple threads.
+
+    :param int maxsize: Maximum number of retained entries (default
+        ``128``).  ``0`` disables retention.  Negative values raise
+        :class:`~nacl.exceptions.ValueError`; non-integer values raise
+        :class:`~nacl.exceptions.TypeError`.  ``capacity``,
+        ``max_entries``, ``max_size`` and ``size`` are keyword aliases.
+
+    .. attribute:: maxsize
+
+        The configured capacity (read-only).  ``capacity``,
+        ``max_entries``, ``max_size`` and ``maxlen`` are aliases.
+
+    .. attribute:: hits
+
+        Number of cache hits.
+
+    .. attribute:: misses
+
+        Number of negotiations performed.
+
+    .. attribute:: evictions
+
+        Number of entries removed by capacity eviction.
+
+    .. method:: box(local_key, peer_key=None)
+
+        Return a :class:`Box` for the pair, reusing a cached negotiation
+        when available.  Accepts :class:`PrivateKey` and
+        :class:`PublicKey` objects or raw key bytes; the pair may also be
+        passed as a single ``(local_key, peer_key)`` tuple.  The returned
+        box owns its shared key and remains usable after the cache entry
+        is evicted or revoked.
+
+        ``get_box``, ``get``, ``get_or_create``, ``get_or_create_box``
+        and ``create_box`` are aliases.
+
+        :return: A :class:`Box`.
+
+    .. method:: shared_key(local_key, peer_key)
+
+        Return the negotiated 32-byte shared key, caching it on a miss.
+        A failed negotiation propagates the underlying exception without
+        inserting an entry.
+
+        ``get_shared_key`` and ``negotiate_shared_key`` are aliases.
+
+        :return bytes: The shared key.
+
+    .. method:: revoke(local_identity=None)
+
+        Remove all entries belonging to ``local_identity`` (a
+        :class:`PrivateKey`, :class:`PublicKey` or raw key bytes) and
+        return the number removed.  With no argument, remove every entry.
+        The call is synchronous and atomic: afterwards new requests
+        observe the current state and negotiate anew.  Already delivered
+        :class:`Box` objects are unaffected.
+
+        ``revoke_identity``, ``revoke_local_identity``,
+        ``revoke_local_key`` and ``invalidate`` are aliases.
+
+        :return int: The number of entries removed.
+
+    .. method:: remove(local_key, peer_key)
+
+        Remove the single entry for the pair; return whether it existed.
+
+        ``revoke_pair``, ``delete`` and ``discard`` are aliases.
+
+    .. method:: clear()
+
+        Remove every entry.  ``revoke_all``, ``clear_all``,
+        ``clear_cache`` and ``reset`` are aliases.
+
+    .. method:: contains(local_key, peer_key)
+
+        Return whether the pair has a cached negotiation.
+
+    .. method:: size()
+
+        Return the current number of entries (also available via
+        ``len(cache)``).
+
+    .. method:: stats()
+
+        Return a mapping with ``size``, ``maxsize``, ``hits``,
+        ``misses`` and ``evictions``.
 
 .. class:: SealedBox(receiver_key)
 
