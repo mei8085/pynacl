@@ -194,6 +194,11 @@ def crypto_sign_ed25519_sk_to_seed(secret_key_bytes: bytes) -> bytes:
 class crypto_sign_ed25519ph_state:
     """
     State object wrapping the sha-512 state used in ed25519ph computation
+
+    The wrapped buffer is a plain ``crypto_hash_sha512_state`` value with no
+    pointers or other external resources, so :meth:`copy` (and the
+    :meth:`branch` alias) can duplicate the accumulated hashing progress as
+    an independent state.
     """
 
     __slots__ = ["state"]
@@ -206,6 +211,56 @@ class crypto_sign_ed25519ph_state:
         rc = lib.crypto_sign_ed25519ph_init(self.state)
 
         ensure(rc == 0, "Unexpected library error", raising=exc.RuntimeError)
+
+    def copy(self) -> crypto_sign_ed25519ph_state:
+        """
+        Return an independent copy of this state and its accumulated progress.
+
+        The returned state is byte-for-byte identical to this one at the
+        time of the call.  Subsequent
+        :func:`crypto_sign_ed25519ph_update` and finalization calls on
+        either state never affect the other, which makes the copy suitable
+        for branching a shared prefix of a pre-hashed message.
+
+        :rtype: crypto_sign_ed25519ph_state
+        """
+        cloned = self.__class__()
+        ffi.memmove(cloned.state, self.state, crypto_sign_ed25519ph_STATEBYTES)
+        return cloned
+
+    #: Descriptive alias for :meth:`copy` used by the branching API.
+    branch = copy
+
+    #: Additional aliases for the same independent-state duplication.
+    fork = copy
+    clone = copy
+
+    def __copy__(self) -> crypto_sign_ed25519ph_state:
+        return self.copy()
+
+    def __deepcopy__(self, memo: object) -> crypto_sign_ed25519ph_state:
+        return self.copy()
+
+
+def crypto_sign_ed25519ph_state_copy(
+    edph: crypto_sign_ed25519ph_state,
+) -> crypto_sign_ed25519ph_state:
+    """
+    Return an independent copy of the ed25519ph state ``edph``.
+
+    See :meth:`crypto_sign_ed25519ph_state.copy` for details.
+
+    :param edph: the ed25519ph state being copied
+    :type edph: crypto_sign_ed25519ph_state
+    :return: a new state holding the same accumulated hash progress
+    :rtype: crypto_sign_ed25519ph_state
+    """
+    ensure(
+        isinstance(edph, crypto_sign_ed25519ph_state),
+        "edph parameter must be a ed25519ph_state object",
+        raising=exc.TypeError,
+    )
+    return edph.copy()
 
 
 def crypto_sign_ed25519ph_update(

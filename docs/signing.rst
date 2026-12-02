@@ -178,6 +178,92 @@ Verifier's perspective (:class:`~nacl.signing.VerifyKey`)
     nacl.exceptions.BadSignatureError: Signature was forged or corrupt
 
 
+Streaming pre-hashed signatures with branches (Ed25519ph)
+---------------------------------------------------------
+
+Ed25519ph (RFC 8032) pre-hashes the message with SHA-512 before the
+Ed25519 operation.  The low-level streaming state is available as
+:class:`nacl.bindings.crypto_sign_ed25519ph_state`; the high-level
+:class:`PrehashedContext` adds *branchable* progress: when several
+messages share a long prefix, that prefix is accepted once and each
+:meth:`~PrehashedContext.branch` inherits the progress accepted so far.
+Every branch then appends its own suffix and completes its own signature
+or verification, so the results correspond to each complete message and
+its signer.
+
+.. testcode::
+
+    from nacl.signing import PrehashedContext, SigningKey
+
+    # Fixed seed from the RFC 8032 section 7.3 Ed25519ph vector.
+    key = SigningKey(
+        bytes.fromhex(
+            "833fe62409237b9d62ec77587520911e9a759cec1d19755b7da901b96dca3d42"
+        )
+    )
+
+    # Multiple messages share this long prefix; accept the prefix once.
+    prefix = b"header: shared routing prefix\n"
+    progress = PrehashedContext()
+    progress.update(prefix)
+
+    # Branch per message.  Each branch inherits the prefix and advances
+    # independently; the parent context remains usable.
+    branch_one = progress.branch()
+    branch_one.update(b"message one")
+    signature_one = branch_one.sign(key)
+
+    branch_two = progress.branch()
+    branch_two.update(b"message two")
+    signature_two = branch_two.sign(key)
+
+    assert signature_one != signature_two
+    assert key.verify_key.verify_prehashed(
+        prefix + b"message one", signature_one
+    )
+    assert key.verify_key.verify_prehashed(
+        prefix + b"message two", signature_two
+    )
+
+    # Verification follows the same branching workflow.
+    verifier = key.verify_key.prehashed_verifier()
+    verifier.update(prefix)
+    check = verifier.branch()
+    check.update(b"message one")
+    assert check.verify(signature_one) is True
+
+    # Contexts have an explicit completion state.  Completing a branch
+    # does not complete the parent or any sibling branch.
+    assert branch_one.finalized is True
+    assert branch_two.finalized is True
+    assert progress.finalized is False
+
+Branching copies the accumulated SHA-512 state, so updates and completion
+on one branch never affect the parent or a sibling.  Once
+:meth:`~PrehashedContext.sign` or :meth:`~PrehashedContext.verify` has
+run, the context is :attr:`~PrehashedContext.finalized` and further
+updates, branches or completions raise
+:class:`~nacl.exceptions.RuntimeError`.  Input is validated before the
+hash state changes, so a rejected :meth:`~PrehashedContext.update` (for
+example a ``str`` where bytes-like data is required) leaves the accepted
+progress intact.
+
+The signatures produced are standard Ed25519ph signatures and are byte
+identical to the low-level ``crypto_sign_ed25519ph_*`` flow and the
+RFC 8032 test vectors.  Sharing prefix progress only reuses the SHA-512
+computation; the Ed25519ph domain separation and key-dependent
+operations happen per complete message, so the shared progress introduces
+no authentication relationship between different messages.  The existing
+:meth:`SigningKey.sign` and :meth:`VerifyKey.verify` entry points keep
+their plain Ed25519 byte semantics unchanged.
+
+For the common key-bound case, :meth:`SigningKey.prehashed_signer` and
+:meth:`VerifyKey.prehashed_verifier` return :class:`PrehashedSigner` and
+:class:`PrehashedVerifier` contexts that bind the key for the whole branch
+tree; :meth:`SigningKey.sign_prehashed` and
+:meth:`VerifyKey.verify_prehashed` are the one-shot entry points.
+
+
 Reference
 ---------
 
@@ -216,6 +302,23 @@ Reference
 
         :return: An instance of :class:`~nacl.signing.SignedMessage`.
 
+    .. method:: sign_prehashed(message)
+
+        Sign ``message`` with Ed25519ph (RFC 8032 pre-hashed Ed25519) and
+        return the detached 64-byte signature.  The bytes are identical to
+        the low-level ``crypto_sign_ed25519ph_final_create`` flow.
+
+        :param bytes message: The complete message to sign.
+        :return: The raw 64-byte Ed25519ph signature.
+        :rtype: bytes
+
+    .. method:: prehashed_signer()
+
+        Return a key-bound, branchable streaming
+        :class:`PrehashedSigner` for this key.
+
+        :rtype: :class:`PrehashedSigner`
+
 .. class:: VerifyKey(key, encoder)
 
     The public key counterpart to an Ed25519 :class:`~nacl.signing.SigningKey`
@@ -241,6 +344,24 @@ Reference
         :raises nacl.exceptions.BadSignatureError: This is raised if the
             signature is invalid.
 
+    .. method:: verify_prehashed(message, signature)
+
+        Verify an Ed25519ph detached ``signature`` over the complete
+        ``message`` using the standard RFC 8032 pre-hash semantics.
+
+        :param bytes message: The complete message whose pre-hash was signed.
+        :param bytes signature: The 64-byte Ed25519ph signature.
+        :return: ``True`` if the signature is valid.
+        :raises nacl.exceptions.BadSignatureError: This is raised if the
+            signature is invalid.
+
+    .. method:: prehashed_verifier()
+
+        Return a key-bound, branchable streaming
+        :class:`PrehashedVerifier` for this key.
+
+        :rtype: :class:`PrehashedVerifier`
+
 .. class:: SignedMessage()
 
     A bytes subclass that holds a messaged that has been signed by a
@@ -254,6 +375,62 @@ Reference
     .. attribute:: message
 
         The message contained within the :class:`~nacl.signing.SignedMessage`.
+
+.. class:: PrehashedContext()
+
+    Key-agnostic, branchable streaming progress for Ed25519ph signatures.
+    The context accumulates message bytes with :meth:`update`;
+    :meth:`branch` (and the :meth:`copy`, :meth:`fork` and :meth:`clone`
+    aliases) returns an independent context inheriting the accepted
+    progress.  Completion is performed with :meth:`sign(signing_key)` or
+    :meth:`verify(signature, verify_key)`.
+
+    .. attribute:: finalized
+
+        ``True`` once the context has been completed by signing or
+        verification.  A finalized context rejects further updates,
+        branching and completion with
+        :class:`~nacl.exceptions.RuntimeError`.
+
+    .. method:: update(data)
+
+        Append the next bytes-like chunk (``bytes``, ``bytearray`` or
+        ``memoryview``) to the message pre-hash.  Invalid input raises
+        :class:`~nacl.exceptions.TypeError` without changing the state.
+
+    .. method:: branch()
+
+        Return an independent branch with a byte-for-byte copy of the
+        accumulated pre-hash state.  The parent remains active and
+        usable; branches advance independently.
+
+    .. method:: sign(signing_key)
+
+        Finalize the pre-hash and return the 64-byte Ed25519ph signature.
+        ``signing_key`` is a :class:`SigningKey`, a 32-byte seed or a
+        64-byte Ed25519 secret key.
+
+    .. method:: verify(signature, verify_key)
+
+        Finalize the pre-hash and check the 64-byte Ed25519ph
+        ``signature`` against ``verify_key`` (a :class:`VerifyKey` or a
+        32-byte public key).  Returns ``True`` or raises
+        :class:`~nacl.exceptions.BadSignatureError`.
+
+.. class:: PrehashedSigner(signing_key)
+
+    Key-bound variant of :class:`PrehashedContext`, normally created via
+    :meth:`SigningKey.prehashed_signer`.  :meth:`branch` inherits the
+    bound :class:`SigningKey`, and :meth:`sign` takes no key argument.
+    :meth:`finalize` is an alias for :meth:`sign`.
+
+.. class:: PrehashedVerifier(verify_key)
+
+    Key-bound variant of :class:`PrehashedContext`, normally created via
+    :meth:`VerifyKey.prehashed_verifier`.  :meth:`branch` inherits the
+    bound :class:`VerifyKey`, and :meth:`verify(signature)` takes only the
+    signature.  :meth:`finalize(signature)` is an alias for
+    :meth:`verify`.
 
 Ed25519
 -------

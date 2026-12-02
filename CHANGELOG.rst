@@ -1,6 +1,23 @@
 Changelog
 =========
 
+1.6.3 (unreleased)
+------------------
+* Added branchable streaming Ed25519ph (RFC 8032 pre-hashed Ed25519)
+  signing and verification.  ``nacl.signing.PrehashedContext`` accumulates
+  a message prefix with ``update`` and forks independent branches with
+  ``branch``/``copy``; each branch completes its own signature or
+  verification with an explicit finalized state.  Key-bound
+  ``PrehashedSigner`` and ``PrehashedVerifier`` contexts are available via
+  ``SigningKey.prehashed_signer`` and ``VerifyKey.prehashed_verifier``,
+  alongside the one-shot ``SigningKey.sign_prehashed`` /
+  ``VerifyKey.verify_prehashed`` and module-level ``sign_prehashed`` /
+  ``verify_prehashed`` helpers.  The low-level
+  ``crypto_sign_ed25519ph_state`` gained an independent ``copy``/``branch``
+  operation.  Produced signatures are byte-compatible with the standard
+  Ed25519ph test vectors, rejected input leaves accepted progress intact,
+  and the existing plain Ed25519 signing entry points are unchanged.
+
 1.6.2 (2026-01-01)
 ------------------
 * Updated ``libsodium`` to 1.0.20-stable (2025-12-31 build) to resolve
