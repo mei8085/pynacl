@@ -43,14 +43,18 @@ class PublicKey(encoding.Encodable, StringFixer):
         public_key: bytes,
         encoder: encoding.Encoder = encoding.RawEncoder,
     ):
-        self._public_key = encoder.decode(public_key)
-        if not isinstance(self._public_key, bytes):
+        # Decode and validate into a local variable first, so that a
+        # failure leaves a previously initialized object untouched.
+        decoded_key = encoder.decode(public_key)
+        if not isinstance(decoded_key, bytes):
             raise exc.TypeError("PublicKey must be created from 32 bytes")
 
-        if len(self._public_key) != self.SIZE:
+        if len(decoded_key) != self.SIZE:
             raise exc.ValueError(
                 f"The public key must be exactly {self.SIZE} bytes long"
             )
+
+        self._public_key = decoded_key
 
     def __bytes__(self) -> bytes:
         return self._public_key
@@ -104,8 +108,14 @@ class PrivateKey(encoding.Encodable, StringFixer):
 
         raw_public_key = nacl.bindings.crypto_scalarmult_base(private_key)
 
+        # Derive and validate the public identity before touching any
+        # instance state, so that a failure during re-initialization of
+        # an existing object cannot leave it with a new private key
+        # paired to a stale public key.
+        public_key = PublicKey(raw_public_key)
+
         self._private_key = private_key
-        self.public_key = PublicKey(raw_public_key)
+        self.public_key = public_key
 
     @classmethod
     def from_seed(

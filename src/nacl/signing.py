@@ -188,9 +188,15 @@ class SigningKey(encoding.Encodable, StringFixer):
 
         public_key, secret_key = nacl.bindings.crypto_sign_seed_keypair(seed)
 
+        # Build and validate the verify (public) key before touching any
+        # instance state, so that a failure during re-initialization of
+        # an existing object cannot leave it with new secret material
+        # paired to a stale verify key.
+        verify_key = VerifyKey(public_key)
+
         self._seed = seed
         self._signing_key = secret_key
-        self.verify_key = VerifyKey(public_key)
+        self.verify_key = verify_key
 
     def __bytes__(self) -> bytes:
         return self._seed
